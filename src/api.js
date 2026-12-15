@@ -1,6 +1,8 @@
+import { API } from "./config";
+
 export async function api(path, options = {}) {
   const user = JSON.parse(localStorage.getItem("user"));
-  const res = await fetch(`http://localhost:5000/api${path}`, {
+  const res = await fetch(`${API}${path}`, {
     ...options,
     headers: {
       "Content-Type": "application/json",

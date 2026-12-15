@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router";
+import { API } from "./config";
 import AuthForm from "./components/AuthForm";
 import Layout from "./components/Layout";
 import Home from "./pages/Home";
@@ -33,7 +34,7 @@ export default function App() {
     const path = form.name ? "signup" : "login";
 
     try {
-      const res = await fetch(`http://localhost:5000/api/${path}`, {
+      const res = await fetch(`${API}/${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),

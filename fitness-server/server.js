@@ -16,7 +16,17 @@ const users = client.db("fittrack").collection("users");
 await users.createIndex({ email: 1 }, { unique: true });
 
 const app = express();
-app.use(cors({ origin: /^http:\/\/(localhost|127\.0\.0\.1):\d+$/ }));
+app.use(
+  cors({
+    origin: (origin, callback) =>
+      callback(
+        null,
+        !origin ||
+          origin === process.env.CLIENT_URL ||
+          /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)
+      ),
+  })
+);
 app.use(express.json({ limit: "200kb" }));
 
 const isText = (v) => typeof v === "string" && v.trim() !== "";
@@ -253,4 +263,5 @@ app.use((err, req, res, next) => {
   res.status(500).json({ message: "Server error. Check the server terminal." });
 });
 
-app.listen(5000, () => console.log("MongoDB connected, server on port 5000"));
+const PORT = process.env.PORT ?? 5000;
+app.listen(PORT, "0.0.0.0", () => console.log(`MongoDB connected, server on port ${PORT}`));
