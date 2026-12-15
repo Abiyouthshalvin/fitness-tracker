@@ -1,0 +1,256 @@
+import express from "express";
+import cors from "cors";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { MongoClient, ObjectId } from "mongodb";
+
+const { MONGO_URI, JWT_SECRET } = process.env;
+if (!MONGO_URI || !JWT_SECRET) {
+  throw new Error("MONGO_URI or JWT_SECRET is missing in .env");
+}
+
+const client = new MongoClient(MONGO_URI);
+await client.connect();
+
+const users = client.db("fittrack").collection("users");
+await users.createIndex({ email: 1 }, { unique: true });
+
+const app = express();
+app.use(cors({ origin: /^http:\/\/(localhost|127\.0\.0\.1):\d+$/ }));
+app.use(express.json({ limit: "200kb" }));
+
+const isText = (v) => typeof v === "string" && v.trim() !== "";
+
+const sendUser = (res, user) =>
+  res.json({
+    name: user.name,
+    email: user.email,
+    token: jwt.sign({ id: user._id.toString() }, JWT_SECRET, { expiresIn: "7d" }),
+  });
+
+app.post("/api/signup", async (req, res) => {
+  const { name, email, password } = req.body;
+  if (![name, email, password].every(isText) || password.length < 8)
+    return res.status(400).json({ message: "Fill all fields. Password needs 8+ characters." });
+
+  const user = {
+    name: name.trim(),
+    email: email.trim().toLowerCase(),
+    password: await bcrypt.hash(password, 10),
+  };
+
+  try {
+    const { insertedId } = await users.insertOne(user);
+    sendUser(res, { ...user, _id: insertedId });
+  } catch (err) {
+    if (err.code === 11000)
+      return res.status(409).json({ message: "This email is already registered" });
+    throw err;
+  }
+});
+
+app.post("/api/login", async (req, res) => {
+  const { email, password } = req.body;
+  if (![email, password].every(isText))
+    return res.status(400).json({ message: "Enter email and password" });
+
+  const user = await users.findOne({ email: email.trim().toLowerCase() });
+  if (!user || !(await bcrypt.compare(password, user.password)))
+    return res.status(401).json({ message: "Email or password doesn't match" });
+
+  sendUser(res, user);
+});
+
+const workouts = client.db("fittrack").collection("workouts");
+
+const auth = (req, res, next) => {
+  try {
+    const token = req.headers.authorization?.split(" ")[1];
+    req.userId = jwt.verify(token, JWT_SECRET).id;
+    next();
+  } catch {
+    res.status(401).json({ message: "Please log out and log in again" });
+  }
+};
+
+app.get("/api/workouts", auth, async (req, res) => {
+  const list = await workouts
+    .find({ userId: req.userId })
+    .sort({ date: -1 })
+    .limit(30)
+    .toArray();
+  res.json(list);
+});
+
+app.post("/api/workouts", auth, async (req, res) => {
+  const { day, exercises, session } = req.body;
+  const valid =
+    ["push", "pull", "legs"].includes(day) &&
+    Number.isInteger(session) && session >= 1 && session <= 10 &&
+    Array.isArray(exercises) &&
+    exercises.length > 0 &&
+    exercises.every(
+      (e) =>
+        isText(e?.name) &&
+        [e.sets, e.reps].every((n) => Number.isInteger(n) && n > 0) &&
+        Number.isFinite(e.weight) &&
+        e.weight >= 0
+    );
+
+  if (!valid) return res.status(400).json({ message: "Check your sets, reps and weight" });
+
+  await workouts.insertOne({ userId: req.userId, day, session, exercises, date: new Date() });
+  res.status(201).json({ message: "Saved" });
+});
+
+app.delete("/api/workouts/:id/exercises/:name", auth, async (req, res) => {
+  const { id, name } = req.params;
+  if (!ObjectId.isValid(id)) return res.status(400).json({ message: "Invalid workout" });
+
+  const filter = { _id: new ObjectId(id), userId: req.userId };
+  const result = await workouts.updateOne(filter, { $pull: { exercises: { name } } });
+  if (!result.matchedCount) return res.status(404).json({ message: "Workout not found" });
+
+  await workouts.deleteOne({ ...filter, exercises: { $size: 0 } });
+  res.json({ message: "Removed" });
+});
+
+app.patch("/api/workouts/:id/exercises/:name", auth, async (req, res) => {
+  const { id, name } = req.params;
+  const { done } = req.body;
+  if (!ObjectId.isValid(id) || typeof done !== "boolean")
+    return res.status(400).json({ message: "Invalid request" });
+
+  const result = await workouts.updateOne(
+    { _id: new ObjectId(id), userId: req.userId, "exercises.name": name },
+    { $set: { "exercises.$.done": done } }
+  );
+  if (!result.matchedCount) return res.status(404).json({ message: "Exercise not found" });
+
+  res.json({ message: "Updated" });
+});
+
+const meals = client.db("fittrack").collection("meals");
+
+app.get("/api/meals", auth, async (req, res) => {
+  const from = new Date(req.query.from);
+  if (Number.isNaN(from.getTime())) return res.status(400).json({ message: "Invalid date" });
+
+  res.json(await meals.find({ userId: req.userId, date: { $gte: from } }).toArray());
+});
+
+app.post("/api/meals", auth, async (req, res) => {
+  const { name, kcal } = req.body;
+  if (!isText(name) || !Number.isFinite(kcal) || kcal <= 0)
+    return res.status(400).json({ message: "Enter a food name and calories" });
+
+  const meal = { userId: req.userId, name: name.trim(), kcal, date: new Date() };
+  await meals.insertOne(meal);
+  res.status(201).json(meal);
+});
+
+app.delete("/api/meals/:id", auth, async (req, res) => {
+  if (!ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid meal" });
+
+  await meals.deleteOne({ _id: new ObjectId(req.params.id), userId: req.userId });
+  res.json({ message: "Removed" });
+});
+
+app.get("/api/profile", auth, async (req, res) => {
+  const user = await users.findOne({ _id: new ObjectId(req.userId) });
+  if (!user) return res.status(404).json({ message: "Account not found" });
+
+  res.json({
+    name: user.name,
+    email: user.email,
+    photo: user.photo ?? null,
+    weight: user.weight ?? null,
+    targetWeight: user.targetWeight ?? null,
+    calorieGoal: user.calorieGoal ?? 2000,
+  });
+});
+
+app.put("/api/profile", auth, async (req, res) => {
+  const set = {};
+
+  for (const key of ["weight", "targetWeight"]) {
+    const v = req.body[key];
+    if (v === undefined) continue;
+    if (v !== null && !(Number.isFinite(v) && v > 0 && v < 500))
+      return res.status(400).json({ message: "Enter a valid weight in kg" });
+    set[key] = v;
+  }
+
+  const goal = req.body.calorieGoal;
+  if (goal !== undefined) {
+    if (!Number.isInteger(goal) || goal < 1200 || goal > 6000)
+      return res.status(400).json({ message: "Calorie goal must be between 1200 and 6000" });
+    set.calorieGoal = goal;
+  }
+
+  const photo = req.body.photo;
+  if (photo !== undefined) {
+    const valid =
+      photo === null ||
+      (typeof photo === "string" &&
+        photo.length < 150000 &&
+        /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo));
+    if (!valid) return res.status(400).json({ message: "Choose a valid photo" });
+    set.photo = photo;
+  }
+
+  if (Object.keys(set).length === 0)
+    return res.status(400).json({ message: "Nothing to update" });
+
+  await users.updateOne({ _id: new ObjectId(req.userId) }, { $set: set });
+  res.json({ message: "Saved" });
+});
+
+app.get("/api/leaderboard", auth, async (req, res) => {
+  const name = req.query.exercise;
+  if (!isText(name)) return res.status(400).json({ message: "Choose an exercise" });
+
+  const top = await workouts
+    .aggregate([
+      { $match: { "exercises.name": name } },
+      { $unwind: "$exercises" },
+      { $match: { "exercises.name": name, "exercises.done": true, "exercises.weight": { $gt: 0 } } },
+      { $group: { _id: "$userId", best: { $max: "$exercises.weight" } } },
+      { $sort: { best: -1 } },
+      { $limit: 10 },
+    ])
+    .toArray();
+
+  const found = await users
+    .find({ _id: { $in: top.map((t) => new ObjectId(t._id)) } }, { projection: { name: 1 } })
+    .toArray();
+  const nameOf = Object.fromEntries(found.map((u) => [u._id.toString(), u.name]));
+
+  res.json(
+    top.map((t) => ({
+      name: nameOf[t._id]?.split(" ")[0] ?? "Athlete",
+      best: t.best,
+      you: t._id === req.userId,
+    }))
+  );
+});
+
+app.get("/api/streak", auth, async (req, res) => {
+  const list = await workouts
+    .find(
+      { userId: req.userId, exercises: { $elemMatch: { done: true } } },
+      { projection: { date: 1 } }
+    )
+    .sort({ date: -1 })
+    .limit(500)
+    .toArray();
+
+  res.json(list.map((w) => w.date));
+});
+
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ message: "Server error. Check the server terminal." });
+});
+
+app.listen(5000, () => console.log("MongoDB connected, server on port 5000"));
