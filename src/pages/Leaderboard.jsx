@@ -58,7 +58,12 @@ export default function Leaderboard() {
             <span className="flex-1">
               {r.name} {r.you && <span className="text-sm text-orange-300">(you)</span>}
             </span>
-            <span className="font-bold">{r.best} kg</span>
+            <span className="text-right">
+              <span className="font-bold">{r.best} kg</span>
+              <span className="block text-sm text-gray-300">
+                × {r.reps} {r.reps === 1 ? "rep" : "reps"}
+              </span>
+            </span>
           </div>
         ))}
       </section>

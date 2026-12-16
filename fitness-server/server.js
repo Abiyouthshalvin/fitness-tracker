@@ -225,8 +225,15 @@ app.get("/api/leaderboard", auth, async (req, res) => {
       { $match: { "exercises.name": name } },
       { $unwind: "$exercises" },
       { $match: { "exercises.name": name, "exercises.done": true, "exercises.weight": { $gt: 0 } } },
-      { $group: { _id: "$userId", best: { $max: "$exercises.weight" } } },
-      { $sort: { best: -1 } },
+      { $sort: { "exercises.weight": -1, "exercises.reps": -1 } },
+      {
+        $group: {
+          _id: "$userId",
+          best: { $first: "$exercises.weight" },
+          reps: { $first: "$exercises.reps" },
+        },
+      },
+      { $sort: { best: -1, reps: -1 } },
       { $limit: 10 },
     ])
     .toArray();
@@ -240,6 +247,7 @@ app.get("/api/leaderboard", auth, async (req, res) => {
     top.map((t) => ({
       name: nameOf[t._id]?.split(" ")[0] ?? "Athlete",
       best: t.best,
+      reps: t.reps,
       you: t._id === req.userId,
     }))
   );
@@ -256,6 +264,93 @@ app.get("/api/streak", auth, async (req, res) => {
     .toArray();
 
   res.json(list.map((w) => w.date));
+});
+
+// medals only count when at least this many people have lifted the exercise
+const MIN_LIFTERS = 1;
+
+app.get("/api/medals", auth, async (req, res) => {
+  const rows = await workouts
+    .aggregate([
+      { $unwind: "$exercises" },
+      { $match: { "exercises.done": true, "exercises.weight": { $gt: 0 } } },
+      { $sort: { "exercises.weight": -1, "exercises.reps": -1 } },
+      {
+        $group: {
+          _id: { exercise: "$exercises.name", userId: "$userId" },
+          best: { $first: "$exercises.weight" },
+          reps: { $first: "$exercises.reps" },
+        },
+      },
+    ])
+    .toArray();
+
+  const byExercise = {};
+  for (const r of rows) {
+    (byExercise[r._id.exercise] ??= []).push({ userId: r._id.userId, best: r.best, reps: r.reps });
+  }
+
+  const medals = [];
+  for (const [exercise, lifters] of Object.entries(byExercise)) {
+    if (lifters.length < MIN_LIFTERS) continue;
+
+    const mine = lifters.find((l) => l.userId === req.userId);
+    if (!mine) continue;
+
+    const rank =
+      1 +
+      lifters.filter(
+        (l) => l.best > mine.best || (l.best === mine.best && l.reps > mine.reps)
+      ).length;
+    if (rank <= 3) medals.push({ exercise, rank });
+  }
+
+  res.json(medals);
+});
+
+app.get("/api/ranks", auth, async (req, res) => {
+  const rows = await workouts
+    .aggregate([
+      { $unwind: "$exercises" },
+      { $match: { "exercises.done": true, "exercises.weight": { $gt: 0 } } },
+      { $sort: { "exercises.weight": -1, "exercises.reps": -1 } },
+      {
+        $group: {
+          _id: { exercise: "$exercises.name", userId: "$userId" },
+          best: { $first: "$exercises.weight" },
+          reps: { $first: "$exercises.reps" },
+        },
+      },
+    ])
+    .toArray();
+
+  const byExercise = {};
+  for (const r of rows) {
+    (byExercise[r._id.exercise] ??= []).push({ userId: r._id.userId, best: r.best, reps: r.reps });
+  }
+
+  const ranks = [];
+  for (const [exercise, lifters] of Object.entries(byExercise)) {
+    const mine = lifters.find((l) => l.userId === req.userId);
+    if (!mine) continue;
+
+    const rank =
+      1 +
+      lifters.filter(
+        (l) => l.best > mine.best || (l.best === mine.best && l.reps > mine.reps)
+      ).length;
+
+    ranks.push({
+      exercise,
+      rank,
+      total: lifters.length,
+      best: mine.best,
+      reps: mine.reps,
+      medal: rank <= 3 && lifters.length >= MIN_LIFTERS,
+    });
+  }
+
+  res.json(ranks);
 });
 
 app.use((err, req, res, next) => {

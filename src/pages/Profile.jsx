@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import RankList from "../components/RankList";
 
 const box = "rounded-2xl border border-white/20 bg-white/10 p-5 backdrop-blur-md";
 const input = "mt-1 w-full rounded-lg border border-white/30 bg-white/10 p-2 text-white";
@@ -154,6 +155,8 @@ export default function Profile() {
           </section>
 
           <p className={`${box} text-center font-semibold text-orange-300`}>{progress}</p>
+
+          <RankList />
 
           <button
             onClick={() => setEditing(true)}
