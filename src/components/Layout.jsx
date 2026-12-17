@@ -15,6 +15,7 @@ const more = [
   ["/streak", "Streak", "🔥"],
   ["/leaders", "Leaders", "🏆"],
   ["/profile", "Profile", "👤"],
+  ["/ai", "AI Coach", "🤖"],
 ];
 
 const all = [...main, ...more];
@@ -113,6 +114,27 @@ export default function Layout({ user, onLogout }) {
               {label}
             </NavLink>
           ))}
+          <div className="border-t border-white/20 pt-2 mt-2">
+            <p className="text-xs text-gray-500 uppercase mb-1 px-3">More</p>
+            {more.map(([to, label, icon]) =>
+              main.find(([mTo]) => mTo === to) ? null : (
+                <NavLink
+                  key={to}
+                  to={to}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${
+                      isActive
+                        ? "bg-orange-600/25 font-semibold text-orange-300"
+                        : "text-gray-300 hover:bg-white/10"
+                    }`
+                  }
+                >
+                  <span aria-hidden="true" className="w-6 text-center text-base">{icon}</span>
+                  {label}
+                </NavLink>
+              )
+            )}
+          </div>
         </nav>
 
         <div className="mt-4 border-t border-white/10 pt-4">

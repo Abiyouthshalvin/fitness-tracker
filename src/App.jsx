@@ -12,6 +12,9 @@ import Timer from "./pages/Timer";
 import Streak from "./pages/Streak";
 import Leaderboard from "./pages/Leaderboard";
 import Profile from "./pages/Profile";
+import AiWorkoutPlan from "./pages/AiWorkoutPlan";
+import AiMealLogger from "./pages/AiMealLogger";
+import AiInsights from "./pages/AiInsights";
 
 // returns the saved login only if it exists and hasn't expired
 function readUser() {
@@ -81,6 +84,9 @@ export default function App() {
           <Route path="/streak" element={<Streak />} />
           <Route path="/leaders" element={<Leaderboard />} />
           <Route path="/profile" element={<Profile />} />
+          <Route path="/ai" element={<AiInsights />} />
+          <Route path="/ai/workout-plan" element={<AiWorkoutPlan />} />
+          <Route path="/ai/meal-logger" element={<AiMealLogger />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

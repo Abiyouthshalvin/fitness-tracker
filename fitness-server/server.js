@@ -3,6 +3,7 @@ import cors from "cors";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { MongoClient, ObjectId } from "mongodb";
+import { aiService } from "./ai-service.js";
 
 const { MONGO_URI, JWT_SECRET } = process.env;
 if (!MONGO_URI || !JWT_SECRET) {
@@ -351,6 +352,263 @@ app.get("/api/ranks", auth, async (req, res) => {
   }
 
   res.json(ranks);
+});
+
+// ===== AI FEATURES ROUTES =====
+
+// AI Workout Planner - generate workout plan from user's history
+app.post("/api/ai/plan", auth, async (req, res) => {
+  const { history, goal = "strength" } = req.body;
+
+  if (!Array.isArray(history) || history.length === 0) {
+    return res.status(400).json({ message: "Provide workout history" });
+  }
+
+  if (goal && !["strength", "hypertrophy", "endurance", "maintenance"].includes(goal)) {
+    return res.status(400).json({ message: "Invalid goal (strength, hypertrophy, endurance, or maintenance)" });
+  }
+
+  try {
+    const workoutPlan = await aiService.generateWorkoutPlan(history, goal);
+    res.json(workoutPlan);
+  } catch (err) {
+    console.error("AI workout plan error:", err);
+    res.status(500).json({ message: "Failed to generate workout plan" });
+  }
+});
+
+// NLP Meal Parser - parse natural language meal description
+app.post("/api/ai/parse-meal", auth, async (req, res) => {
+  const { text } = req.body;
+
+  if (!text || typeof text !== "string") {
+    return res.status(400).json({ message: "Provide meal description text" });
+  }
+
+  const trimmed = text.trim();
+  if (trimmed.length < 5) {
+    return res.status(400).json({ message: "Meal description too short" });
+  }
+
+  try {
+    const meals = await aiService.parseMealInput(text);
+    res.json(meals);
+  } catch (err) {
+    console.error("AI meal parse error:", err);
+    res.status(500).json({ message: "Failed to parse meal" });
+  }
+});
+
+// AI Meal Suggestions - suggest meals matching remaining calories
+app.post("/api/ai/suggest-meals", auth, async (req, res) => {
+  const { foodGoal, remainingKcal, allowed, forbidden } = req.body;
+
+  if (typeof remainingKcal !== "number" || remainingKcal <= 0) {
+    return res.status(400).json({ message: "Provide valid remaining calories" });
+  }
+
+  const goal = foodGoal === "veg" || foodGoal === true ? "veg" : "non-veg";
+  const allergensAvoid = Array.isArray(forbidden) ? forbidden : [];
+  const allowedDiet = Array.isArray(allowed) ? allowed : [];
+
+  try {
+    const suggestions = await aiService.suggestMeals(goal, remainingKcal, allowedDiet, allergensAvoid);
+    res.json(suggestions);
+  } catch (err) {
+    console.error("AI meal suggestions error:", err);
+    res.status(500).json({ message: "Failed to suggest meals" });
+  }
+});
+
+// Exercise Form Tips - get AI-generated form cues for an exercise
+app.get("/api/ai/form-tips/:exercise", auth, async (req, res) => {
+  const { exercise } = req.params;
+
+  if (!exercise || typeof exercise !== "string") {
+    return res.status(400).json({ message: "Provide exercise name" });
+  }
+
+  const trimmed = exercise.trim();
+  if (trimmed.length < 2) {
+    return res.status(400).json({ message: "Exercise name too short" });
+  }
+
+  try {
+    const tips = await aiService.getFormTips(trimmed);
+    res.json(tips);
+  } catch (err) {
+    console.error("AI form tips error:", err);
+    res.status(500).json({ message: "Failed to get form tips" });
+  }
+});
+
+// Weekly Program Generator - generate full week of workouts
+app.post("/api/ai/weekly-program", auth, async (req, res) => {
+  const { history, goal = "strength", daysPerWeek = 4 } = req.body;
+
+  if (!Array.isArray(history)) {
+    return res.status(400).json({ message: "Provide workout history" });
+  }
+
+  if (!["strength", "hypertrophy", "endurance", "maintenance"].includes(goal)) {
+    return res.status(400).json({ message: "Invalid goal (strength, hypertrophy, endurance, or maintenance)" });
+  }
+
+  if (!["3", "4", "5", "6"].includes(String(daysPerWeek))) {
+    return res.status(400).json({ message: "daysPerWeek must be 3, 4, 5, or 6" });
+  }
+
+  try {
+    const program = await aiService.generateWeeklyProgram(history, goal, parseInt(daysPerWeek));
+    res.json(program);
+  } catch (err) {
+    console.error("AI weekly program error:", err);
+    res.status(500).json({ message: "Failed to generate weekly program" });
+  }
+});
+
+// Progress Insights - AI-written takeaways from workout history
+app.post("/api/ai/insights", auth, async (req, res) => {
+  const { history } = req.body;
+
+  if (!Array.isArray(history) || history.length === 0) {
+    return res.status(400).json({ message: "Provide workout history (at least 1 workout)" });
+  }
+
+  try {
+    const insights = await aiService.getProgressInsights(history);
+    res.json(insights);
+  } catch (err) {
+    console.error("AI insights error:", err);
+    res.status(500).json({ message: "Failed to generate insights" });
+  }
+});
+
+// Rest Day Recommender - suggest how many days to rest
+app.post("/api/ai/rest-suggestion", auth, async (req, res) => {
+  const { lastWorkoutDaysAgo, lastVolumeKg, lastVolumeSets } = req.body;
+
+  if (typeof lastWorkoutDaysAgo !== "number" || lastWorkoutDaysAgo < 0) {
+    return res.status(400).json({ message: "Provide valid days since last workout" });
+  }
+
+  if (typeof lastVolumeKg !== "number") {
+    return res.status(400).json({ message: "Provide last session volume in kg" });
+  }
+
+  if (typeof lastVolumeSets !== "number") {
+    return res.status(400).json({ message: "Provide last session volume in sets" });
+  }
+
+  try {
+    const recommendation = await aiService.suggestRestDay(lastWorkoutDaysAgo, lastVolumeKg, lastVolumeSets);
+    res.json(recommendation);
+  } catch (err) {
+    console.error("AI rest suggestion error:", err);
+    res.status(500).json({ message: "Failed to get rest recommendation" });
+  }
+});
+
+// Exercise Substitution - suggest safer alternatives for painful exercises
+app.post("/api/ai/substitution", auth, async (req, res) => {
+  const { painfulExercise, painLocation } = req.body;
+
+  if (!painfulExercise || typeof painfulExercise !== "string") {
+    return res.status(400).json({ message: "Provide exercise name causing pain" });
+  }
+
+  if (!painLocation || typeof painLocation !== "string") {
+    return res.status(400).json({ message: "Provide pain location (knee, lower back, shoulder, wrist, etc.)" });
+  }
+
+  try {
+    const subs = await aiService.suggestSubstitution(painfulExercise.trim(), painLocation.trim());
+    res.json(subs);
+  } catch (err) {
+    console.error("AI substitution error:", err);
+    res.status(500).json({ message: "Failed to suggest substitution" });
+  }
+});
+
+// Bodyweight Conversion - convert gym exercises to bodyweight versions
+app.post("/api/ai/bodyweight-conversion", auth, async (req, res) => {
+  const { gymExercise } = req.body;
+
+  if (!gymExercise || typeof gymExercise !== "string") {
+    return res.status(400).json({ message: "Provide gym exercise name" });
+  }
+
+  const trimmed = gymExercise.trim();
+  if (trimmed.length < 2) {
+    return res.status(400).json({ message: "Exercise name too short" });
+  }
+
+  try {
+    const conversions = await aiService.convertToBodyweight(trimmed);
+    res.json(conversions);
+  } catch (err) {
+    console.error("AI bodyweight conversion error:", err);
+    res.status(500).json({ message: "Failed to convert to bodyweight" });
+  }
+});
+
+// Macro Planning - suggest daily macro split
+app.post("/api/ai/macros", auth, async (req, res) => {
+  const { calorieGoal, goalType = "muscle", weightChangeGoal = 0 } = req.body;
+
+  if (typeof calorieGoal !== "number" || calorieGoal < 1200 || calorieGoal > 6000) {
+    return res.status(400).json({ message: "Calorie goal must be between 1200 and 6000" });
+  }
+
+  if (!["muscle", "weight_loss", "weight_gain", "maintenance"].includes(goalType)) {
+    return res.status(400).json({ message: "Invalid goal type (muscle, weight_loss, weight_gain, maintenance)" });
+  }
+
+  try {
+    const macros = await aiService.planMacros(calorieGoal, goalType, weightChangeGoal);
+    res.json(macros);
+  } catch (err) {
+    console.error("AI macros error:", err);
+    res.status(500).json({ message: "Failed to plan macros" });
+  }
+});
+
+// Training Volume Estimator - estimate safe volume and progressive overload
+app.post("/api/ai/volume-estimate", auth, async (req, res) => {
+  const { history, experienceLevel } = req.body;
+
+  if (!Array.isArray(history) || history.length === 0) {
+    return res.status(400).json({ message: "Provide workout history" });
+  }
+
+  if (!experienceLevel || !["beginner", "intermediate", "advanced"].includes(experienceLevel)) {
+    return res.status(400).json({ message: "Experience level must be beginner, intermediate, or advanced" });
+  }
+
+  try {
+    const recommendations = await aiService.estimateVolume(history, experienceLevel);
+    res.json(recommendations);
+  } catch (err) {
+    console.error("AI volume estimation error:", err);
+    res.status(500).json({ message: "Failed to estimate volume" });
+  }
+});
+
+// Injury Prevention - AI-written tips based on recent training patterns
+app.post("/api/ai/injury-prevention", auth, async (req, res) => {
+  const { history } = req.body;
+
+  if (!Array.isArray(history) || history.length === 0) {
+    return res.status(400).json({ message: "Provide workout history (at least 1 workout)" });
+  }
+
+  try {
+    const tips = await aiService.preventInjury(history);
+    res.json(tips);
+  } catch (err) {
+    console.error("AI injury prevention error:", err);
+    res.status(500).json({ message: "Failed to generate injury prevention tips" });
+  }
 });
 
 app.use((err, req, res, next) => {
